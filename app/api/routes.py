@@ -7,11 +7,14 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 
 from app.api.schemas import (
     ArchitectureSummaryResponse,
+    CollaborationGraphResponse,
     CommitDetailResponse,
     CommitResponse,
     ContributorSummaryResponse,
     DependencyEdgeResponse,
     GenericMessageResponse,
+    GraphEdgeResponse,
+    GraphNodeResponse,
     HealthSummaryResponse,
     HotspotResponse,
     JobResponse,
@@ -35,6 +38,10 @@ def _database(request: Request):
 
 def _runner(request: Request):
     return request.app.state.job_runner
+
+
+def _ai_summary_service(request: Request):
+    return request.app.state.ai_summary_service
 
 
 def _ensure_repository(request: Request, repo_id: str) -> dict:
@@ -262,7 +269,11 @@ async def list_dependencies(
 
 
 @router.get("/v1/repositories/{repo_id}/summary", response_model=RepositoryExecutiveSummaryResponse, tags=["repositories"])
-async def get_repository_summary(request: Request, repo_id: str) -> RepositoryExecutiveSummaryResponse:
+async def get_repository_summary(
+    request: Request,
+    repo_id: str,
+    include_ai: bool = Query(default=False, description="Generate optional AI narrative when GROQ_API_KEY is configured."),
+) -> RepositoryExecutiveSummaryResponse:
     database = _database(request)
     repository = _ensure_repository(request, repo_id)
     health = _build_health_summary(database, repo_id)
@@ -283,6 +294,15 @@ async def get_repository_summary(request: Request, repo_id: str) -> RepositoryEx
             instability_score=float(metrics.get("instability_score", {}).get("value", 0.0)),
         )
     recommendations = _build_recommendations(metrics, top_hotspots, top_contributors)
+    narrative = _ai_summary_service(request).build_repository_narrative(
+        repository=repository,
+        health=health.model_dump() if health else None,
+        architecture=architecture.model_dump() if architecture else None,
+        top_hotspots=[item.model_dump() for item in top_hotspots],
+        riskiest_commits=[item.model_dump() for item in riskiest_commits],
+        top_contributors=[item.model_dump() for item in top_contributors],
+        include_ai=include_ai,
+    )
     return RepositoryExecutiveSummaryResponse(
         repository=RepositoryResponse.model_validate(repository),
         latest_job=JobResponse.model_validate(latest_job) if latest_job else None,
@@ -292,6 +312,68 @@ async def get_repository_summary(request: Request, repo_id: str) -> RepositoryEx
         riskiest_commits=riskiest_commits,
         top_contributors=top_contributors,
         recommendations=recommendations,
+        deterministic_summary=narrative.deterministic_summary,
+        ai_summary=narrative.ai_summary,
+        used_llm=narrative.used_llm,
+        ai_model=narrative.ai_model,
+    )
+
+
+@router.get(
+    "/v1/repositories/{repo_id}/collaboration-graph",
+    response_model=CollaborationGraphResponse,
+    tags=["analysis"],
+)
+async def get_collaboration_graph(
+    request: Request,
+    repo_id: str,
+    limit_commits: int = Query(default=50, ge=1, le=500),
+) -> CollaborationGraphResponse:
+    database = _database(request)
+    _ensure_repository(request, repo_id)
+    _, commits = database.list_commits(repo_id, limit=limit_commits, offset=0)
+
+    contributor_nodes: dict[str, GraphNodeResponse] = {}
+    commit_nodes: list[GraphNodeResponse] = []
+    edges: list[GraphEdgeResponse] = []
+
+    for commit in commits:
+        author_email = commit["author_email"]
+        author_name = commit["author_name"]
+        if author_email not in contributor_nodes:
+            contributor_nodes[author_email] = GraphNodeResponse(
+                id=f"author:{author_email}",
+                label=author_name,
+                type="contributor",
+                value=1,
+            )
+        contributor_nodes[author_email].value = int(contributor_nodes[author_email].value or 0) + 1
+
+        commit_node_id = f"commit:{commit['sha']}"
+        commit_nodes.append(
+            GraphNodeResponse(
+                id=commit_node_id,
+                label=commit["sha"][:8],
+                type="commit",
+                value=commit["risk_score"],
+            )
+        )
+        edges.append(
+            GraphEdgeResponse(
+                source=f"author:{author_email}",
+                target=commit_node_id,
+                type="authored",
+                weight=commit["risk_score"],
+            )
+        )
+
+    nodes = list(contributor_nodes.values()) + commit_nodes
+    return CollaborationGraphResponse(
+        repo_id=repo_id,
+        total_nodes=len(nodes),
+        total_edges=len(edges),
+        nodes=nodes,
+        edges=edges,
     )
 
 

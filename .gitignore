@@ -1,9 +1,7 @@
 # Secrets
-backend/.env
 .env
 
-# Cloned repositories
-backend/data/
+# Generated data
 data/*.db
 data/clones/
 

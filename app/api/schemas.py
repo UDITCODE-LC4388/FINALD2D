@@ -144,6 +144,28 @@ class ArchitectureSummaryResponse(BaseModel):
     instability_score: float
 
 
+class GraphNodeResponse(BaseModel):
+    id: str
+    label: str
+    type: str
+    value: float | int | None = None
+
+
+class GraphEdgeResponse(BaseModel):
+    source: str
+    target: str
+    type: str
+    weight: float | int | None = None
+
+
+class CollaborationGraphResponse(BaseModel):
+    repo_id: str
+    total_nodes: int
+    total_edges: int
+    nodes: list[GraphNodeResponse]
+    edges: list[GraphEdgeResponse]
+
+
 class RepositoryExecutiveSummaryResponse(BaseModel):
     repository: RepositoryResponse
     latest_job: JobResponse | None = None
@@ -153,6 +175,10 @@ class RepositoryExecutiveSummaryResponse(BaseModel):
     riskiest_commits: list[CommitResponse]
     top_contributors: list[ContributorSummaryResponse]
     recommendations: list[str]
+    deterministic_summary: str | None = None
+    ai_summary: str | None = None
+    used_llm: bool = False
+    ai_model: str | None = None
 
 
 class RepositoryOverviewResponse(BaseModel):

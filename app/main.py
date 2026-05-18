@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import router
 from app.core.config import settings
+from app.services.ai_summary import AISummaryService
 from app.services.job_runner import JobRunner
 from app.storage.database import Database
 
@@ -18,6 +19,7 @@ async def lifespan(app: FastAPI):
     runner = JobRunner(database=database, settings=settings)
     app.state.database = database
     app.state.job_runner = runner
+    app.state.ai_summary_service = AISummaryService(settings=settings)
     yield
 
 
