@@ -146,6 +146,7 @@ class AISummaryService:
             headers={
                 "Authorization": f"Bearer {self.settings.groq_api_key}",
                 "Content-Type": "application/json",
+                "User-Agent": "D2D-Analyzer/1.0",
             },
             method="POST",
         )
